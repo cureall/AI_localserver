@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>Local LLM Manager | RTX 4070</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card-bg: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --primary: #38bdf8;
+      --primary-hover: #0284c7;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --font-mono: Consolas, Monaco, "Courier New", monospace;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 24px;
+      line-height: 1.5;
+    }
+    .container { max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+    
+    /* 顶部导航 */
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      background: var(--card-bg); padding: 16px 24px; border-radius: 8px; border: 1px solid var(--border);
+    }
+    .badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 4px 12px; border-radius: 9999px; font-size: 13px; font-weight: 600;
+    }
+    .badge-stopped { background: #334155; color: #cbd5e1; }
+    .badge-loading { background: rgba(245, 158, 11, 0.2); color: var(--warning); border: 1px solid var(--warning); }
+    .badge-ready { background: rgba(34, 197, 94, 0.2); color: var(--success); border: 1px solid var(--success); }
+    
+    /* 核心布局 */
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .card {
+      background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 20px;
+      display: flex; flex-direction: column; gap: 16px;
+    }
+    h2 { font-size: 16px; font-weight: 600; border-bottom: 1px solid var(--border); padding-bottom: 10px; color: var(--primary); }
+
+    /* 表单控件 */
+    .form-group { display: flex; flex-direction: column; gap: 6px; }
+    label { font-size: 13px; color: var(--text-muted); }
+    select, input, textarea {
+      background: #0f172a; border: 1px solid var(--border); color: #fff;
+      padding: 8px 12px; border-radius: 6px; font-size: 14px; outline: none;
+    }
+    select:focus, input:focus, textarea:focus { border-color: var(--primary); }
+    
+    /* 按钮组 */
+    .btn-group { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+    button {
+      padding: 8px 16px; border-radius: 6px; font-weight: 600; font-size: 14px;
+      cursor: pointer; border: none; transition: 0.15s ease-in-out;
+    }
+    .btn-primary { background: var(--primary); color: #000; }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn-secondary { background: #334155; color: #fff; }
+    .btn-secondary:hover { background: #475569; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* 状态与统计 */
+    .stat-row { display: flex; justify-content: space-between; font-size: 14px; padding: 6px 0; border-bottom: 1px dashed var(--border); }
+    .stat-val { font-family: var(--font-mono); color: var(--text); }
+    .copyable { background: #0f172a; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--border); cursor: pointer; }
+
+    /* 日志控制台 */
+    .log-box {
+      background: #090d16; border: 1px solid var(--border); border-radius: 6px;
+      padding: 12px; height: 260px; overflow-y: auto; font-family: var(--font-mono);
+      font-size: 12px; color: #a5b4fc; white-space: pre-wrap; word-break: break-all;
+    }
+    .warmup-box {
+      background: #090d16; border: 1px solid var(--border); border-radius: 6px;
+      padding: 12px; font-size: 13px; font-family: var(--font-mono); min-height: 80px;
+    }
+    .reasoning { color: #f59e0b; margin-bottom: 8px; }
+    .content { color: #22c55e; }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <!-- 顶栏 -->
+  <header>
+    <div>
+      <h1 style="font-size: 18px;">Local LLM Hub <span style="font-size: 12px; color: var(--text-muted);">(RTX 4070 12G)</span></h1>
+      <p style="font-size: 12px; color: var(--text-muted);">OpenAI 兼容端点服务管理器</p>
+    </div>
+    <div id="statusBadge" class="badge badge-stopped">● 状态: 检测中...</div>
+  </header>
+
+  <!-- 栅格第一行: 模型操作 + 运行指标 -->
+  <div class="grid">
+    <!-- 模型控制卡 -->
+    <div class="card">
+      <h2>模型载入与调度</h2>
+      <div class="form-group">
+        <label>选择已扫描的模型 (.gguf):</label>
+        <select id="modelSelect"></select>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+        <div class="form-group">
+          <label>上下文长度 (Context Size):</label>
+          <select id="ctxSizeSelect">
+            <option value="65536" selected>64K (65536- 推荐)</option>
+            <option value="8192">8K (8192)</option>
+            <option value="16384">16K (16384)</option>
+            <option value="32768">32K (32768)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>服务端口 (Port):</label>
+          <input type="number" id="portInput" value="8080">
+        </div>
+      </div>
+
+      <div class="btn-group">
+        <button id="btnStart" class="btn-primary" onclick="startModel()">启动 / 切换模型</button>
+        <button id="btnStop" class="btn-danger" onclick="stopModel()" disabled>停止服务</button>
+        <button class="btn-secondary" onclick="fetchModels()">刷新模型列表</button>
+      </div>
+    </div>
+
+    <!-- 运行指标卡 -->
+    <div class="card">
+      <h2>服务实时指标</h2>
+      <div class="stat-row">
+        <span style="color: var(--text-muted);">OpenAI API 端点:</span>
+        <span id="endpointUrl" class="stat-val copyable" onclick="copyEndpoint()">http://127.0.0.1:8080/v1</span>
+      </div>
+      <div class="stat-row">
+        <span style="color: var(--text-muted);">当前运行模型:</span>
+        <span id="curModel" class="stat-val">无</span>
+      </div>
+      <div class="stat-row">
+        <span style="color: var(--text-muted);">子进程 PID:</span>
+        <span id="curPid" class="stat-val">-</span>
+      </div>
+      <div class="stat-row">
+        <span style="color: var(--text-muted);">系统 RAM 占用:</span>
+        <span id="curMem" class="stat-val">-</span>
+      </div>
+      <div class="stat-row">
+        <span style="color: var(--text-muted);">硬件加速配置:</span>
+        <span class="stat-val" style="color: var(--success);">-ngl 99 | -fa on | cache-prompt</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 栅格第二行: 服务预热验证 + 底层控制台日志 -->
+  <div class="grid">
+    <!-- 预热卡 -->
+    <div class="card">
+      <h2>端点预热与测试 (Warm-up)</h2>
+      <div class="form-group">
+        <label>测试 Prompt:</label>
+        <textarea id="warmupPrompt" rows="2">请用一行 Python 代码反转字符串并输出。</textarea>
+      </div>
+      <div class="btn-group">
+        <button id="btnWarmOnly" class="btn-secondary" onclick="triggerWarmup(true)" disabled>仅预热</button>
+        <button id="btnWarmup" class="btn-secondary" onclick="triggerWarmup()" disabled>执行预热测试</button>
+        <span id="warmupLatency" style="font-size: 13px; align-self: center; color: var(--primary);"></span>
+      </div>
+      <div class="form-group" style="margin-top: 6px;">
+        <label>响应详情 (思考链与正文):</label>
+        <div id="warmupResult" class="warmup-box">等待执行...</div>
+      </div>
+    </div>
+
+    <!-- 日志卡 -->
+    <div class="card">
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 8px;">
+        <h2 style="border: none; padding: 0;">llama-server 实时日志 (尾部 50 行)</h2>
+        <label style="font-size: 12px; display: flex; align-items: center; gap: 4px; cursor: pointer;">
+          <input type="checkbox" id="autoScroll" checked> 自动滚屏
+        </label>
+      </div>
+      <div id="logBox" class="log-box">正在加载日志...</div>
+    </div>
+  </div>
+</div>
+
+<script>
+  let isReadyGlobal = false;
+
+  async function fetchModels() {
+    try {
+      const res = await fetch('/api/models');
+      const models = await res.json();
+      const select = document.getElementById('modelSelect');
+      select.innerHTML = '';
+      models.forEach(m => {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        const mmTag = m.is_multimodal ? `[多模态 视觉]` : `[纯文本]`;
+        opt.textContent = `${m.id} (${m.size_gb} GB) ${mmTag}`;
+        select.appendChild(opt);
+      });
+    } catch (e) {
+      console.error("加载模型异常", e);
+    }
+  }
+
+  async function updateStatus() {
+    try {
+      const res = await fetch('/api/status');
+      const data = await res.json();
+      
+      const badge = document.getElementById('statusBadge');
+      const curModel = document.getElementById('curModel');
+      const curPid = document.getElementById('curPid');
+      const curMem = document.getElementById('curMem');
+      const btnStart = document.getElementById('btnStart');
+      const btnStop = document.getElementById('btnStop');
+      const btnWarmup = document.getElementById('btnWarmup');
+      const btnWarmOnly = document.getElementById('btnWarmOnly');
+      const endpointUrl = document.getElementById('endpointUrl');
+
+      endpointUrl.textContent = data.endpoint.url;
+
+      if (data.process.status === "stopped") {
+        badge.className = "badge badge-stopped";
+        badge.textContent = "● 状态: 已停止";
+        curModel.textContent = "无";
+        curPid.textContent = "-";
+        curMem.textContent = "-";
+        btnStart.disabled = false;
+        btnStop.disabled = true;
+        btnWarmup.disabled = true;
+        btnWarmOnly.disabled = true;
+        isReadyGlobal = false;
+      } else {
+        btnStop.disabled = false;
+        curModel.textContent = data.process.model || "加载中...";
+        curPid.textContent = data.process.pid;
+        curMem.textContent = `${data.process.memory_mb} MB`;
+
+        if (data.endpoint.ready) {
+          badge.className = "badge badge-ready";
+          badge.textContent = "● 状态: 运行中 (就绪)";
+          btnWarmup.disabled = false;
+          btnWarmOnly.disabled = false;
+          btnStart.disabled = false;
+          isReadyGlobal = true;
+        } else {
+          badge.className = "badge badge-loading";
+          badge.textContent = "● 状态: 正在载入显存...";
+          btnWarmup.disabled = true;
+        btnWarmOnly.disabled = true;
+          btnStart.disabled = true;
+          isReadyGlobal = false;
+        }
+      }
+    } catch (e) {
+      console.error("更新状态异常", e);
+    }
+  }
+
+  async function updateLogs() {
+    try {
+      const res = await fetch('/api/logs?lines=60');
+      const data = await res.json();
+      const logBox = document.getElementById('logBox');
+      logBox.textContent = data.logs;
+      if (document.getElementById('autoScroll').checked) {
+        logBox.scrollTop = logBox.scrollHeight;
+      }
+    } catch (e) {}
+  }
+
+  async function startModel() {
+    const modelId = document.getElementById('modelSelect').value;
+    const ctxSize = parseInt(document.getElementById('ctxSizeSelect').value);
+    const port = parseInt(document.getElementById('portInput').value);
+
+    document.getElementById('btnStart').disabled = true;
+    try {
+      const res = await fetch('/api/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model_id: modelId, ctx_size: ctxSize, port: port })
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        alert(`启动失败: ${err.detail}`);
+      }
+    } catch (e) {
+      alert(`网络异常: ${e}`);
+    }
+    updateStatus();
+  }
+
+  async function stopModel() {
+    try {
+      await fetch('/api/stop', { method: 'POST' });
+    } catch (e) {
+      alert(`停止异常: ${e}`);
+    }
+    updateStatus();
+  }
+
+  async function triggerWarmup(warmOnly = false) {
+    const prompt = document.getElementById('warmupPrompt').value;
+    const resultBox = document.getElementById('warmupResult');
+    const latencyLabel = document.getElementById('warmupLatency');
+
+    resultBox.innerHTML = warmOnly
+      ? '<span style="color: var(--text-muted);">正在预热 (仅激活模型，不产出完整回复)...</span>'
+      : '<span style="color: var(--text-muted);">正在推理中...</span>';
+    latencyLabel.textContent = '';
+
+    try {
+      const body = warmOnly
+        ? { mode: 'warmup' }
+        : { prompt: prompt, max_tokens: 256, mode: 'test' };
+      const res = await fetch('/api/warmup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+
+      if (data.success) {
+        latencyLabel.textContent = `耗时: ${data.latency_ms} ms (${data.finish_reason})`;
+        let html = '';
+        if (data.reasoning) {
+          html += `<div class="reasoning"><strong>[思考过程 / Reasoning]:</strong><br>${escapeHtml(data.reasoning)}</div>`;
+        }
+        html += `<div class="content"><strong>[最终正文 / Content]:</strong><br>${escapeHtml(data.reply)}</div>`;
+        resultBox.innerHTML = html;
+      } else {
+        resultBox.innerHTML = `<span style="color: var(--danger);">预热失败: ${escapeHtml(data.error)}</span>`;
+      }
+    } catch (e) {
+      resultBox.innerHTML = `<span style="color: var(--danger);">请求失败: ${e}</span>`;
+    }
+  }
+
+  function copyEndpoint() {
+    const text = document.getElementById('endpointUrl').textContent;
+    navigator.clipboard.writeText(text).then(() => alert(`端点已复制: ${text}`));
+  }
+
+  function escapeHtml(str) {
+    if (!str) return '';
+    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  // 启动轮询
+  fetchModels();
+  updateStatus();
+  updateLogs();
+  setInterval(updateStatus, 2000);
+  setInterval(updateLogs, 2500);
+</script>
+</body>
+</html>
