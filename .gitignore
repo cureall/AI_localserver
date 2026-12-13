@@ -215,3 +215,39 @@ Thumbs.db
 scan_baseline.json
 scan_history.md
 # ===== end auto-managed =====
+
+# ===== auto-managed by init_push.ps1 (do not edit this block) =====
+# Secrets / credentials
+.env
+.env.*
+!.env.example
+credentials.json
+*_secret*.json
+*.secret
+*.key
+
+# IDE / local tool state
+.trae/
+.claude/
+.codebuddy/
+.workbuddy/
+.cursor/
+.idea/
+.vscode/
+**/settings.local.json
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# SynologyDrive / Windows junk
+*.lnk
+@eaDir/
+desktop.ini
+Thumbs.db
+
+# Tool artifacts
+scan_baseline.json
+scan_history.md
+# ===== end auto-managed =====
